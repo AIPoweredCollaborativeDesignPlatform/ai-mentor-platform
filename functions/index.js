@@ -13,7 +13,7 @@ import { getSystemConfig } from './src/config.js';
 import { classifyError, createMessage, extractSvg, imageBlockFromDataUrl, parseJsonObject, responseText } from './src/claude.js';
 import { PROFILE_DRAFT_PROMPT, PROMPT_DEFAULTS, PROMPT_PLACEHOLDERS, PROMPT_VERSION, sketchToSvgPrompt, textToSvgPrompt, visionPrompt } from './src/prompts.js';
 import { refineMeshy, retextureMeshy } from './src/mesh3d.js';
-import { refineSketch, sketchVariations } from './src/images.js';
+import { boardImages, sketchVariations } from './src/images.js';
 import { sketchBrief } from './src/sketchBrief.js';
 import { imageTo3D } from './src/imageTo3d.js';
 import { logAiCall } from './src/log.js';
@@ -628,37 +628,47 @@ export const model3DFromImage = onCall(
   }
 );
 
-// ---------- Whiteboard drawing -> clean sketch and render (fal.ai image-to-image), posted to the chat ----------
+// ---------- Whiteboard drawing -> 3 design sketches (refine) or 3 realistic product images (render) ----------
+// fal.ai image-to-image. The client places the returned images beside the drawing; the server also posts them to the chat.
 export const sketchFromBoard = onCall(
   { secrets: ALL_SECRETS, timeoutSeconds: 180, maxInstances: 10 },
   async request => {
     await requireRoomMember(request);
     const roomId = request.data.roomId;
+    const mode = request.data?.mode === 'render' ? 'render' : 'refine';
     const imageDataUrl = String(request.data?.imageDataUrl || '');
     if (!imageDataUrl.startsWith('data:image/')) throw new HttpsError('invalid-argument', 'Missing drawing');
-    const roomAi = await sketchRoom(roomId);
-    const sys = await getSystemConfig();
-    const notes = String(request.data?.notes || '').slice(0, 300);
-    const secrets = await engineSecrets();
+    // Status line first ("generating images"), before anything slow
     const stop = startPresence(roomId, 'image');
-    let brief, urls;
+    let brief, urls, roomAi, sys;
+    const notes = String(request.data?.notes || '').slice(0, 300);
     try {
-      brief = await sketchBrief({ apiKey: secrets.anthropic, roomId, roomAi, image: imageDataUrl, notes, kind: 'refine' });
-      urls = await refineSketch(imageDataUrl, notes, { falKey: secrets.fal, model: sys.sketchRefineModel, folder: `sketch/${roomId}` }, brief?.items);
+      [roomAi, sys] = await Promise.all([sketchRoom(roomId), getSystemConfig()]);
+      const secrets = await engineSecrets();
+      brief = await sketchBrief({ apiKey: secrets.anthropic, roomId, roomAi, image: imageDataUrl, notes, kind: mode === 'render' ? 'boardRender' : 'boardRefine' });
+      urls = await boardImages(imageDataUrl, mode, notes, { falKey: secrets.fal, model: sys.sketchRefineModel, folder: `sketch/${roomId}` }, brief?.items);
     } finally {
       await stop();
     }
-    await logAiCall({ ...baseLog(request, 'sketch_refine', sys.sketchRefineModel), input: { imageBytes: imageDataUrl.length, notes, brief }, output: { urls } });
+    await logAiCall({ ...baseLog(request, mode === 'render' ? 'board_render' : 'board_refine', sys.sketchRefineModel), input: { imageBytes: imageDataUrl.length, notes, brief }, output: { urls } });
     if (!urls.some(Boolean)) throw new HttpsError('internal', 'Sketch generation failed');
     const room = (await getFirestore().doc(`rooms/${roomId}`).get()).data() || {};
-    const titles = room.language === 'en' ? ['Clean line art', 'Render'] : ['乾淨線稿', '渲染圖'];
+    const en = room.language === 'en';
+    const titles = urls.map((_, i) => brief?.items?.[i]?.title || (mode === 'render' ? (en ? `Render ${i + 1}` : `渲染 ${i + 1}`) : (en ? `Sketch ${i + 1}` : `草圖 ${i + 1}`)));
+    const done = urls.filter(Boolean);
     await postAiMessage(roomId, room, roomAi.profile, {
-      content: str('sketchRefined', room.language),
+      content: str(mode === 'render' ? 'boardRendered' : 'boardRefined', room.language),
       assetType: 'sketch',
-      assetPayload: { title: titles[0], fromBoard: true, model: sys.sketchRefineModel, images: urls.map((url, i) => ({ title: titles[i], url, size: i === 0 ? 'large' : 'medium', isAiGenerated: true })) },
+      assetPayload: {
+        title: mode === 'render' ? (en ? 'Realistic render' : '寫實渲染') : (en ? 'Refined sketches' : '草圖精修'),
+        fromBoard: true,
+        boardMode: mode,
+        model: sys.sketchRefineModel,
+        images: urls.map((url, i) => ({ title: titles[i], url, size: 'medium', isAiGenerated: true })).filter(i => i.url)
+      },
       meta: { model: sys.sketchRefineModel, callerUid: request.auth.uid }
     });
-    return { ok: true };
+    return { ok: true, urls: done };
   }
 );
 

@@ -194,6 +194,8 @@ const scrollToBottom = () => {
 
 // Double Diamond follows the chat: scrolled up, it shows the stage of the message in the middle of the view
 const progressViewAt = ref<number | null>(null);
+// Left padding of the chat when the diagram needs its own gutter (narrow margin, e.g. browser zoom 125%+)
+const progressGutter = ref(0);
 let progressFrame = 0;
 const updateProgressViewAt = () => {
   progressFrame = 0;
@@ -487,8 +489,8 @@ onUnmounted(() => {
       >
         <!-- Double Diamond stage and milestones, judged by the AI, in the margin beside the chat (hidden in no-AI rooms) -->
         <div class="relative flex-1 min-h-0 flex flex-col">
-          <DesignProgress :viewAt="progressViewAt" />
-        <main ref="chatContainerRef" @scroll="handleScroll" class="flex-1 overflow-y-auto w-full relative custom-scrollbar" :class="{ 'is-scrolling': isScrolling }">
+          <DesignProgress :viewAt="progressViewAt" @gutter="progressGutter = $event" />
+        <main ref="chatContainerRef" @scroll="handleScroll" class="flex-1 overflow-y-auto w-full relative custom-scrollbar" :class="{ 'is-scrolling': isScrolling }" :style="progressGutter ? { paddingLeft: `${progressGutter}px` } : undefined">
           <div class="max-w-5xl mx-auto w-full p-3 sm:p-5">
             <div v-for="(msg, idx) in visibleChatMessages" :key="msg.id" :id="'msg_' + msg.id" :data-ts="msg.timestamp" :data-ai-msg="isAiMessage(msg) ? msg.id : undefined" class="transition-colors duration-500 rounded-xl" :class="idx === 0 ? '' : isGrouped(idx) ? 'mt-1' : 'mt-3'">
               <div v-if="showDateDivider(msg, idx)" class="flex items-center justify-center my-3.5 gap-3 select-none">

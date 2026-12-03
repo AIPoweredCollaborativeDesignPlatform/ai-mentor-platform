@@ -78,8 +78,10 @@ export async function generateSvgForWhiteboard(prompt: string, _config?: unknown
 }
 
 /** Whiteboard drawing → a clean sketch and a render via fal.ai; the server posts them to the chat. */
-export async function sketchFromBoard(imageDataUrl: string, notes = ''): Promise<void> {
-  await call<{ imageDataUrl: string; notes: string }, { ok: boolean }>('sketchFromBoard', { imageDataUrl, notes });
+/** Whiteboard drawing → 3 design sketches (refine) or 3 product renders (render); returns their URLs (also posted to the chat). */
+export async function sketchFromBoard(imageDataUrl: string, mode: 'refine' | 'render', notes = ''): Promise<string[]> {
+  const res = await call<{ imageDataUrl: string; mode: string; notes: string }, { ok: boolean; urls?: string[] }>('sketchFromBoard', { imageDataUrl, mode, notes });
+  return res.urls || [];
 }
 
 /** A sketch or photo → a 3D model built from the image itself (render + Meshy image-to-3D); posted to the chat. */

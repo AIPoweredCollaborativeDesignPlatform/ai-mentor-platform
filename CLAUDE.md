@@ -16,6 +16,13 @@ cd frontend; npm run dev       # http://localhost:5173（host: true，可用區�
 cd frontend; npm run build     # = vue-tsc && vite build，輸出 frontend/dist；型別檢查只靠這一步
 cd functions; npm install
 
+# Functions 沒有建置步驟，改完用這兩步檢查
+node --check functions/src/engine.js    # 每個改過的 Functions 檔案各跑一次語法檢查
+cd functions; node --input-type=module -e "await import('./index.js')"   # 確認整個 Functions 能載入
+
+# 測試（共 5 支 scripts/test-coding-*.mjs，Node 24；跑單一支直接指定檔名）
+node scripts/test-coding-bank.mjs
+
 # 部署（在專案根目錄）— 一律用這個，不要手動 firebase deploy
 npm run deploy             # 版本 patch+1 → build → deploy hosting/rules/storage（functions 有變才部署）→ git commit + tag
 npm run deploy -- --minor  # 或 --major；--functions 強制部署 functions
@@ -26,7 +33,8 @@ npm run deploy:dry         # 只 build 驗證，不部署、不改版本
 - 右下角版本號與時間戳由 `vite.config.ts` 在 build 時注入（`__APP_VERSION__` = `frontend/package.json` version、`__BUILD_TIME__` = 台北時間），不要手改 `App.vue`。
 - 存檔點：git tag `savepoint-0`（改版前的原始碼基準）；當時線上版的實際檔案備份在 `../_savepoints/savepoint-0/live-site/`。
 
-- 沒有 lint；自動化測試只有人工編碼工具的 `node scripts/test-coding-*.mjs`（Node 24）。其餘驗證方式＝`npm run build` 零錯誤＋用 2~3 個瀏覽器（含無痕）實測入會審核、AI 回覆、白板分享／關閉／踢出。
+- Firebase CLI 偶爾會無聲中止（沒有錯誤訊息）；重跑一次 deploy 即可，腳本中止時會自動還原版本號。
+- 沒有 lint；自動化測試只有人工編碼工具的 `node scripts/test-coding-*.mjs`。其餘驗證方式＝`npm run build` 零錯誤＋改過的 Functions 檔案通過上面兩步檢查＋用 2~3 個瀏覽器（含無痕）實測入會審核、AI 回覆、白板分享／關閉／踢出。
 - Firebase 專案：`ai-mentor-web`；本 repo 同時部署到 https://ai-mentor-design.web.app 與 https://ai-mentor-web.web.app（P5 起舊站 v5.8.0 被覆蓋，firebase.json `hosting` 為兩個 site 的陣列）
 
 ## 架構重點
@@ -86,4 +94,5 @@ npm run deploy:dry         # 只 build 驗證，不部署、不改版本
 - **手機／平板（響應式）**：斷點用 Tailwind 預設（sm 640／md 768／lg 1024）加自訂 `xs`（400px）；觸控裝置用自訂變體 `pointer-coarse:` 放大點擊範圍；瀏海／底部橫條用 `style.css` 的 `pt-safe`／`pb-safe`／`px-safe`（`index.html` 已設 `viewport-fit=cover`），觸控裝置的輸入框強制 16px，避免 iOS 自動放大。會議室在手機與直向平板（`composables/useStackedLayout.ts`，方向依螢幕而非視窗判斷，鍵盤彈出不會切版面）以「聊天｜白板」分頁切換，橫向平板與桌機左右並排（分隔線用 pointer 事件，可用手指拖）。白板依自身寬度（< 640px）把工具列移到底部。沒有 hover 的地方：聊天訊息長按開表情／回覆列（`composables/useLongPress.ts`），房內頂列在手機把邀請／音效／主題收進「⋯」選單。
 - Commit 訊息格式：`feat|fix(scope): 描述`；發佈 commit 由 deploy 腳本自動產生（`release: vX.Y.Z`）。
 - 研究用途（預計送 IRB）：任何讓 AI 讀到使用者 Gmail／Google 帳號資料的改動都禁止；成員剖析（Team Dynamics）只供 AI 內部參考，不可原樣輸出到聊天。
+- 分工：協作者（用 Codex）負責人工編碼／題庫（`CodingView`、`CodingBankView`、`DetailedCoding`、`functions/src/coding*.js`、`scripts/test-coding-*.mjs`），這些部分的修改要先經使用者與協作者確認；push 與 deploy 前先 `git fetch`，同一時間只一人部署。
 - 只在本機 commit，未經使用者同意不 push 到 remote `AIPoweredCollaborativeDesignPlatform/ai-mentor-platform`。

@@ -63,7 +63,10 @@ const AI_STATUS_CLASS: Record<string, string> = {
   error: 'bg-rose-950/60 border-rose-500/50 text-rose-300'
 };
 
-const pillButton = 'inline-flex items-center gap-1 text-[11px] px-2 py-1.5 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 transition cursor-pointer min-h-[36px]';
+// Temporarily hidden: AI status capsule, invite and notification-sound buttons (set to true to bring them back)
+const SHOW_HEADER_EXTRAS = false;
+
+const pillButton ='inline-flex items-center gap-1 text-[11px] px-2 py-1.5 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 transition cursor-pointer min-h-[36px]';
 // Read-only visits from Admin > Room assignment return there
 const route = useRoute();
 const backTo = computed(() => (route.query.view === 'readonly' ? '/admin?tab=rooms' : authStore.isGoogleLinked ? '/dashboard' : '/'));
@@ -132,7 +135,7 @@ const backTo = computed(() => (route.query.view === 'readonly' ? '/admin?tab=roo
 
       <!-- AI status capsule -->
       <button
-        v-if="aiEnabled"
+        v-if="SHOW_HEADER_EXTRAS && aiEnabled"
         @click="emit('toggle-settings')"
         class="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border transition cursor-pointer"
         :class="AI_STATUS_CLASS[roomStore.aiStatus]"
@@ -148,13 +151,14 @@ const backTo = computed(() => (route.query.view === 'readonly' ? '/admin?tab=roo
         <span class="max-w-[130px] truncate text-[11px]">{{ aiName }} · {{ roomStore.aiStatusDetail }}</span>
       </button>
 
-      <button @click="copyInviteLink" :class="[pillButton, 'text-slate-200 !hidden sm:!inline-flex']" :title="t('header.copyInvite')">
+      <button v-if="SHOW_HEADER_EXTRAS" @click="copyInviteLink" :class="[pillButton, 'text-slate-200 !hidden sm:!inline-flex']" :title="t('header.copyInvite')">
         <Check v-if="copiedUrl" class="w-3.5 h-3.5 text-emerald-400" />
         <Copy v-else class="w-3.5 h-3.5" />
         <span class="hidden sm:inline">{{ copiedUrl ? t('header.copied') : t('header.invite') }}</span>
       </button>
 
       <button
+        v-if="SHOW_HEADER_EXTRAS"
         @click="toggleSoundMute"
         :class="[pillButton, '!hidden sm:!inline-flex', isSoundMuted ? 'text-slate-500' : 'text-sky-400']"
         :title="isSoundMuted ? t('header.soundMuted') : t('header.soundActive')"
@@ -170,12 +174,12 @@ const backTo = computed(() => (route.query.view === 'readonly' ? '/admin?tab=roo
           <MoreHorizontal class="w-4 h-4" />
         </button>
         <div v-if="isMoreOpen" class="absolute right-0 top-full mt-1.5 w-52 py-1 rounded-xl bg-slate-900 border border-slate-700 shadow-2xl z-50 text-sm">
-          <button class="w-full flex items-center gap-2.5 px-3 py-2.5 hover:bg-slate-800 text-slate-200" @click="shareInvite">
+          <button v-if="SHOW_HEADER_EXTRAS" class="w-full flex items-center gap-2.5 px-3 py-2.5 hover:bg-slate-800 text-slate-200" @click="shareInvite">
             <Check v-if="copiedUrl" class="w-4 h-4 text-emerald-400" />
             <Share2 v-else class="w-4 h-4" />
             {{ copiedUrl ? t('header.copied') : t('header.invite') }}
           </button>
-          <button class="w-full flex items-center gap-2.5 px-3 py-2.5 hover:bg-slate-800 text-slate-200" @click="toggleSoundMute">
+          <button v-if="SHOW_HEADER_EXTRAS" class="w-full flex items-center gap-2.5 px-3 py-2.5 hover:bg-slate-800 text-slate-200" @click="toggleSoundMute">
             <component :is="isSoundMuted ? BellOff : Bell" class="w-4 h-4" :class="isSoundMuted ? 'text-slate-500' : 'text-sky-400'" />
             {{ isSoundMuted ? t('header.soundMuted') : t('header.soundActive') }}
           </button>

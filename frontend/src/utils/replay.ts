@@ -85,7 +85,7 @@ export async function loadAiThoughts(roomId: string): Promise<AiThought[]> {
   const snap = await getDocs(query(collection(db, 'aiLogs'), where('roomId', '==', roomId)));
   return snap.docs
     .map(d => ({ id: d.id, ...(d.data() as any) }))
-    .filter(x => ['mentor', 'memory_update', 'model_3d', 'sketch_brief', 'sketch_refine', 'sketch_variations'].includes(x.kind))
+    .filter(x => ['mentor', 'memory_update', 'model_3d', 'sketch_brief', 'sketch_refine', 'board_refine', 'board_render', 'sketch_variations'].includes(x.kind))
     .map(x => ({
       id: x.id,
       at: x.createdAt?.toMillis?.() ?? 0,

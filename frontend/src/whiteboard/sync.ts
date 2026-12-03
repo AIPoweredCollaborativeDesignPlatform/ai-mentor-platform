@@ -26,8 +26,12 @@ export interface PresenceDoc {
   live?: { points: number[]; color: string; width: number } | null;
   /** Ids of objects this user is moving or editing */
   editing?: string[];
+  /** Frames where this user's AI requests (SVG, sketch redraw) will land, canvas coordinates */
+  aiPending?: AiPendingFrame[];
   at: number;
 }
+
+export interface AiPendingFrame { id: number; x: number; y: number; w: number; h: number; prompt: string }
 
 const PRESENCE_THROTTLE_MS = 80;
 export const PRESENCE_STALE_MS = 15_000;
@@ -109,7 +113,7 @@ export function createBoardSync(roomId: string, boardId: string, uid: string) {
 
   const startPresence = (me: Pick<PresenceDoc, 'uid' | 'name' | 'color'>, onPresence: (others: PresenceDoc[]) => void) => {
     base = me;
-    updatePresence({ x: null, y: null, live: null, editing: [] }, true);
+    updatePresence({ x: null, y: null, live: null, editing: [], aiPending: [] }, true);
     unsubs.push(onSnapshot(presenceCol, snap => {
       const now = Date.now();
       onPresence(snap.docs.map(d => d.data() as PresenceDoc).filter(p => p.uid !== uid && now - (p.at || 0) < PRESENCE_STALE_MS));

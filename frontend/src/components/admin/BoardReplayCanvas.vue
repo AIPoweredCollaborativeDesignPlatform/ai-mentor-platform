@@ -13,8 +13,31 @@ let canvas: fabric.StaticCanvas | null = null;
 // Revived objects keyed by their JSON, so scrubbing only revives what actually changed
 const cache = new Map<string, fabric.FabricObject>();
 let renderId = 0;
+let rendering = false;
+let dirty = false;
 
+/**
+ * Renders the latest objects. A render that is still reviving objects is never thrown away: newer changes
+ * only mark the board dirty and run once it is drawn. (Before, every playback tick cancelled the render in
+ * progress, so during long, busy editing it never finished and the board stayed blank until paused.)
+ */
 async function render() {
+  if (rendering) {
+    dirty = true;
+    return;
+  }
+  rendering = true;
+  try {
+    do {
+      dirty = false;
+      await renderOnce();
+    } while (dirty && canvas);
+  } finally {
+    rendering = false;
+  }
+}
+
+async function renderOnce() {
   if (!canvas) return;
   const id = ++renderId;
   const sorted = [...props.objects].sort((a, b) => a.z - b.z);
@@ -28,7 +51,12 @@ async function render() {
     }
     if (obj) revived.push({ id: o.id, obj });
   }
-  if (id !== renderId || !canvas) return; // a newer render started meanwhile
+  if (!canvas) return; // unmounted meanwhile
+  // Every version of a moved object is cached; keep the cache from growing without bound during long sessions
+  if (cache.size > 1500) {
+    const keep = new Set(revived.map(r => r.obj));
+    for (const [key, obj] of cache) if (!keep.has(obj)) cache.delete(key);
+  }
 
   const byId = new Map(revived.map(r => [r.id, r.obj]));
   revived.forEach(r => r.obj instanceof Connector && layoutConnector(r.obj, oid => byId.get(oid)));

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { t } from '../i18n';
-import { computed, ref } from 'vue';
+import { computed, onUnmounted, ref, watch } from 'vue';
 import { Palette, Check, ExternalLink, Sparkles, X } from 'lucide-vue-next';
 
 const props = defineProps<{
@@ -124,7 +124,7 @@ const closePreview = () => {
 };
 
 // ---------- Collage ----------
-// Positions are % of the board (x, y = top-left; height follows the 4:3 image). Every participant sees
+// Positions are % of the board (x, y = top-left; height follows the image's own proportions, never cropped). Every participant sees
 // the same arrangement: moves are stored on the message (messages.collage.{index}, stores/room/messages.ts).
 type Pos = { x: number; y: number; w: number; z: number };
 const items = computed<any[]>(() =>
@@ -160,6 +160,28 @@ const pos = (i: number): Pos => {
 
 const hasSide = computed(() => Boolean(props.assetData?.palette?.length || props.assetData?.materials?.length));
 const boardRef = ref<HTMLElement | null>(null);
+// Each frame takes its image's own shape (measured when it loads), so a tall product gets a tall frame instead
+// of white bands; frames are narrowed if needed so they still fit the board's height below their top edge.
+const ratios = ref<Record<number, number>>({});
+const onImgLoad = (e: Event, i: number) => {
+  const el = e.target as HTMLImageElement;
+  if (el.naturalWidth && el.naturalHeight) ratios.value = { ...ratios.value, [i]: el.naturalWidth / el.naturalHeight };
+};
+const boardAspect = ref(4 / 3);
+let boardObserver: ResizeObserver | undefined;
+watch(boardRef, el => {
+  boardObserver?.disconnect();
+  if (!el) return;
+  boardObserver = new ResizeObserver(([e]) => e.contentRect.height && (boardAspect.value = e.contentRect.width / e.contentRect.height));
+  boardObserver.observe(el);
+}, { flush: 'post' });
+onUnmounted(() => boardObserver?.disconnect());
+const frameStyle = (i: number) => {
+  const p = pos(i);
+  const r = ratios.value[i] || 4 / 3;
+  const fitW = Math.max(8, ((100 - Math.max(p.y, 0)) * r) / boardAspect.value);
+  return { left: `${p.x}%`, top: `${p.y}%`, width: `${Math.min(p.w, fitW)}%`, aspectRatio: String(r), zIndex: p.z };
+};
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 const startDrag = (e: PointerEvent, i: number, mode: 'move' | 'resize') => {
   if (!props.editable || !boardRef.value) return;
@@ -244,9 +266,9 @@ const startDrag = (e: PointerEvent, i: number, mode: 'move' | 'resize') => {
         <div
           v-for="(img, i) in items"
           :key="i"
-          class="group absolute rounded-lg overflow-hidden border border-slate-700 bg-slate-900 shadow-lg aspect-[4/3]"
+          class="group absolute rounded-lg overflow-hidden border border-slate-700 bg-white shadow-lg"
           :class="editable ? 'cursor-grab active:cursor-grabbing touch-none' : 'cursor-pointer'"
-          :style="{ left: `${pos(i).x}%`, top: `${pos(i).y}%`, width: `${pos(i).w}%`, zIndex: pos(i).z }"
+          :style="frameStyle(i)"
           @pointerdown="startDrag($event, i, 'move')"
           @click="!editable && openPreview(img, i)"
         >
@@ -254,7 +276,8 @@ const startDrag = (e: PointerEvent, i: number, mode: 'move' | 'resize') => {
             :src="getImageUrl(img, i)"
             :alt="img?.title || img?.caption || 'Concept'"
             @error="handleImgError($event, img)"
-            class="w-full h-full object-cover pointer-events-none"
+            @load="onImgLoad($event, i)"
+            class="w-full h-full object-contain pointer-events-none"
             draggable="false"
             loading="lazy"
           />
@@ -393,7 +416,7 @@ const startDrag = (e: PointerEvent, i: number, mode: 'move' | 'resize') => {
             <img
               :src="selectedItem.url"
               :alt="selectedItem.title"
-              class="max-w-full max-h-full object-contain rounded-lg shadow-xl"
+              class="max-w-full max-h-[calc(70vh-1rem)] object-contain rounded-lg shadow-xl"
             />
           </div>
 

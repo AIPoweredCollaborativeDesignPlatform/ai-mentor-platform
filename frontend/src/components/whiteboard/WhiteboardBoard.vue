@@ -13,12 +13,13 @@ import { useAuthStore } from '../../stores/auth';
 import { useRoomStore } from '../../stores/room';
 import { useRoomAi } from '../../composables/useRoomAi';
 import { isOwnBoard } from '../../utils/chat';
-import { generateSvgForWhiteboard, redrawSketchToSvg, sketchFromBoard } from '../../services/ai';
+import { generateSvgForWhiteboard, sketchFromBoard } from '../../services/ai';
 import {
   STICKY_COLORS, StickyNote, assignBoardIdentity, createImage, createShape, createSticky, createText, enliven,
   isBoardObject, normalizeTextScale, resizeShape, serialize, svgToDataUrl, type BoardObject, type ShapeKind
 } from '../../whiteboard/objects';
-import { createBoardSync, type BoardSync, type ObjectDoc, type PresenceDoc, type RemoteChange } from '../../whiteboard/sync';
+import { clipFor, setClip, type BoardClip } from '../../whiteboard/clipboard';
+import { createBoardSync, type AiPendingFrame, type BoardSync, type ObjectDoc, type PresenceDoc, type RemoteChange } from '../../whiteboard/sync';
 import { createHistory, type ObjectState } from '../../whiteboard/history';
 import { downscaleImage, renderObjects, renderSnapshot, renderThumbnail } from '../../whiteboard/exporting';
 import { convertLegacyBoard } from '../../whiteboard/legacy';
@@ -368,7 +369,8 @@ function setupCanvas() {
     selectionBorderColor: '#6366f1',
     selectionLineWidth: 1,
     stopContextMenu: true,
-    fireMiddleClick: true
+    fireMiddleClick: true,
+    fireRightClick: true
   });
   canvas.freeDrawingBrush = new fabric.PencilBrush(canvas);
   if (import.meta.env.DEV) (window as any).__wb = { canvas, objects };
@@ -495,7 +497,8 @@ function onMouseDown(opt: fabric.TPointerEventInfo) {
   const e = opt.e as MouseEvent;
   // Clicking anywhere outside the isolated group leaves it
   if (isolated.value && (!opt.target || topOf(opt.target) !== isolated.value)) exitGroup();
-  if (tool.value === 'hand' || spaceDown || e.button === 1) {
+  // Hand tool, Space, or dragging with the middle or right mouse button pans the canvas
+  if (tool.value === 'hand' || spaceDown || e.button === 1 || e.button === 2) {
     const p = clientXY(opt.e);
     panning = { x: p.clientX, y: p.clientY };
     canvas.setCursor('grabbing');
@@ -770,6 +773,9 @@ function onWheel(opt: fabric.TPointerEventInfo<WheelEvent>) {
     const zoom = Math.min(8, Math.max(0.1, canvas.getZoom() * 0.999 ** e.deltaY));
     canvas.zoomToPoint(canvas.getViewportPoint(e), zoom);
     zoomPct.value = Math.round(zoom * 100);
+  } else if (e.altKey) {
+    // Alt + wheel: sideways
+    canvas.relativePan(new fabric.Point(-(e.deltaX || e.deltaY), 0));
   } else {
     canvas.relativePan(new fabric.Point(-e.deltaX, -e.deltaY));
   }
@@ -1092,8 +1098,65 @@ const onFilePicked = (e: Event) => {
   if (file) insertImageFile(file);
   input.value = '';
 };
+// ---------- copy / cut / paste (Ctrl/Cmd + C / X / V) ----------
+/** Copies the selected objects (absolute positions); the system clipboard gets a marker so paste knows they are ours. */
+const onCopy = (e: ClipboardEvent, cut = false) => {
+  if (isTyping(e) || !boardFocused || !canvas) return;
+  const tops = topsOf(selection.value);
+  if (!tops.length || !e.clipboardData) return;
+  e.preventDefault();
+  const items = tops.sort((a, b) => a.z - b.z).map(o => stateOf(o));
+  e.clipboardData.setData('text/plain', setClip(items));
+  if (cut) deleteSelection();
+};
+const onCut = (e: ClipboardEvent) => onCopy(e, true);
+
+/** Gives a pasted object (and every object inside a pasted group) a new identity. */
+function freshIdentity(obj: fabric.FabricObject, z: number) {
+  assignBoardIdentity(obj, z);
+  if (obj instanceof fabric.Group) obj.getObjects().forEach(child => isBoardObject(child) && freshIdentity(child, child.z ?? 0));
+}
+
+/** Pastes copied objects a little down-right of the originals (further on each paste), selected, as one undo step. */
+async function pasteObjects(clip: BoardClip) {
+  if (!canvas) return;
+  clip.pastes += 1;
+  const offset = 24 * clip.pastes;
+  const idMap = new Map<string, string>();
+  const pasted: BoardObject[] = [];
+  for (const item of clip.items) {
+    const obj = await enliven({ ...item.fabric, locked: false });
+    if (!obj) continue;
+    const oldId = obj.id;
+    freshIdentity(obj, nextZ());
+    idMap.set(oldId, obj.id);
+    obj.set({ left: (obj.left || 0) + offset, top: (obj.top || 0) + offset });
+    obj.setCoords();
+    pasted.push(obj);
+  }
+  // Arrows keep their attachments only to objects pasted with them; other ends stay where they are
+  pasted.forEach(o => {
+    if (!(o instanceof Connector)) return;
+    o.startId = o.startId ? idMap.get(o.startId) ?? null : null;
+    o.endId = o.endId ? idMap.get(o.endId) ?? null : null;
+  });
+  if (!pasted.length) return;
+  if (isolated.value) exitGroup();
+  tool.value = 'select';
+  await addObjects(pasted, { select: false });
+  canvas.discardActiveObject();
+  canvas.setActiveObject(pasted.length === 1 ? pasted[0] : new fabric.ActiveSelection(pasted, { canvas }));
+  canvas.requestRenderAll();
+}
+
 const onPaste = (e: ClipboardEvent) => {
   if (isTyping(e)) return;
+  const clip = clipFor(e.clipboardData?.getData('text/plain') || '');
+  if (clip) {
+    e.preventDefault();
+    pasteObjects(clip);
+    return;
+  }
   const file = [...(e.clipboardData?.items || [])].find(i => i.type.startsWith('image/'))?.getAsFile();
   if (file) {
     e.preventDefault();
@@ -1123,16 +1186,25 @@ async function svgObject(svg: string, center: fabric.Point, maxSide: number) {
   return img;
 }
 
-// While the AI works, a frame with a calm animation (and the request in light text) marks where the result will land
-interface AiPending { id: number; x: number; y: number; w: number; h: number; prompt: string }
-const aiPending = ref<AiPending[]>([]);
+// While the AI works, a frame with a calm animation (and the request in light text) marks where the result will land.
+// The frames travel in presence, so everyone on the board sees them (gone with the presence doc if the tab closes).
+const aiPending = ref<AiPendingFrame[]>([]);
 let pendingSeq = 0;
+const sharePending = () => sync?.updatePresence({ aiPending: aiPending.value.map(p => ({ ...p })) }, true);
 const addPending = (center: fabric.Point, w: number, h: number, prompt: string) => {
   const id = ++pendingSeq;
   aiPending.value.push({ id, x: center.x, y: center.y, w, h, prompt });
-  return () => (aiPending.value = aiPending.value.filter(p => p.id !== id));
+  sharePending();
+  return () => {
+    aiPending.value = aiPending.value.filter(p => p.id !== id);
+    sharePending();
+  };
 };
-const pendingStyle = (p: AiPending) => {
+const shownPending = computed(() => [
+  ...aiPending.value.map(p => ({ ...p, key: `me_${p.id}` })),
+  ...others.value.flatMap(o => (o.aiPending || []).map(p => ({ ...p, key: `${o.uid}_${p.id}` })))
+]);
+const pendingStyle = (p: AiPendingFrame) => {
   void viewTick.value;
   const v = canvas?.viewportTransform;
   if (!v) return { display: 'none' };
@@ -1161,57 +1233,49 @@ async function generateSvg() {
   }
 }
 
-async function sketchToSvg() {
+/**
+ * Selected drawing -> 3 professional design sketches (refine) or 3 realistic product images (render), fal.ai
+ * image-to-image. Three frames appear to the right of the drawing at once (shared with everyone on the board),
+ * and the images land in them in the drawing's own proportions; the server also posts them to the chat.
+ */
+async function boardToImages(mode: 'refine' | 'render') {
   const list = selection.value.filter(o => !(o instanceof fabric.Textbox));
   if (!list.length || ai.busy || !canvas) return;
   ai.busy = true;
-  let done = () => {};
-  try {
-    canvas.discardActiveObject();
-    const png = await renderObjects(list, { maxW: 1024, maxH: 1024, format: 'png', background: '#ffffff' });
-    const rects = list.map(o => o.getBoundingRect());
-    const minX = Math.min(...rects.map(r => r.left)), minY = Math.min(...rects.map(r => r.top));
-    const maxX = Math.max(...rects.map(r => r.left + r.width)), maxY = Math.max(...rects.map(r => r.top + r.height));
-    // The redraw lands to the right of the original
-    const guess = Math.max(maxX - minX, maxY - minY, 120);
-    done = addPending(new fabric.Point(maxX + 40 + guess / 2, (minY + maxY) / 2), guess, guess, t('wb.sketchToSvg'));
-    const svg = await redrawSketchToSvg(png);
-    const side = Math.max(maxX - minX, maxY - minY, 120);
-    const img = await svgObject(svg, new fabric.Point((minX + maxX) / 2, (minY + maxY) / 2), side);
-    // Keep the original; place the redraw to its right
-    img.set({ left: (img.left || 0) + (maxX - minX) / 2 + img.getScaledWidth() / 2 + 40 });
-    img.setCoords();
-
-    const ids = [img.id];
-    const before = snapshotStates(ids);
-    insertByZ(prepare(img));
-    record(before, ids);
-    canvas.setActiveObject(img);
-    canvas.requestRenderAll();
-    await persist([img], []);
-    showToast(t('wb.sketchConverted'));
-  } catch (e: any) {
-    showToast(e?.title || t('wb.sketchFailed'));
-  } finally {
-    done();
-    ai.busy = false;
+  const notes = selection.value.filter(o => o instanceof fabric.Textbox).map(o => (o as fabric.Textbox).text || '').join(' ').slice(0, 300);
+  const rects = list.map(o => o.getBoundingRect());
+  const minX = Math.min(...rects.map(r => r.left)), minY = Math.min(...rects.map(r => r.top));
+  const maxX = Math.max(...rects.map(r => r.left + r.width)), maxY = Math.max(...rects.map(r => r.top + r.height));
+  // Frames in the drawing's proportions: height 200-360, width at most 480
+  const ratio = Math.max(maxX - minX, 1) / Math.max(maxY - minY, 1);
+  let fh = Math.min(Math.max(maxY - minY, 200), 360);
+  let fw = fh * ratio;
+  if (fw > 480) {
+    fw = 480;
+    fh = fw / ratio;
   }
-}
-
-/** Selected drawing -> a clean sketch and a render (fal.ai); they arrive in the chat as an AI message. */
-async function boardToSketch() {
-  const list = selection.value.filter(o => !(o instanceof fabric.Textbox));
-  if (!list.length || ai.busy || !canvas) return;
-  ai.busy = true;
+  const GAP = 24;
+  const centers = [0, 1, 2].map(i => new fabric.Point(maxX + 40 + fw / 2 + i * (fw + GAP), (minY + maxY) / 2));
+  const label = t(mode === 'render' ? 'wb.renderPending' : 'wb.refinePending');
+  const dones = centers.map(c => addPending(c, fw, fh, label));
   try {
-    const png = await renderObjects(list, { maxW: 1024, maxH: 1024, format: 'png', background: '#ffffff' });
-    const notes = selection.value.filter(o => o instanceof fabric.Textbox).map(o => (o as fabric.Textbox).text || '').join(' ').slice(0, 300);
-    await sketchFromBoard(png, notes);
-    showToast(t('wb.sketchSent'));
+    const png = await renderObjects(list, { maxW: 1024, maxH: 1024, format: 'png', background: '#ffffff', maxUpscale: 8 });
+    const urls = await sketchFromBoard(png, mode, notes);
+    const images = await Promise.all(urls.slice(0, 3).map((url, i) => createImage(url, centers[i], Math.max(fw, fh), nextZ())));
+    // Fit each image inside its frame (the result keeps the drawing's proportions, give or take a few pixels)
+    images.forEach(img => {
+      const s = Math.min(fw / (img.width || fw), fh / (img.height || fh));
+      img.set({ scaleX: s, scaleY: s });
+      img.setCoords();
+    });
+    if (!images.length) throw new Error('no images');
+    await addObjects(images, { select: false });
+    showToast(t(mode === 'render' ? 'wb.renderDone' : 'wb.refineDone'));
   } catch (e) {
-    console.error('[whiteboard] sketch failed', e);
+    console.error('[whiteboard] board images failed', e);
     showToast(t('wb.sketchGenFailed'));
   } finally {
+    dones.forEach(d => d());
     ai.busy = false;
   }
 }
@@ -1251,10 +1315,35 @@ const isTyping = (e: Event) => {
 };
 const SHORTCUTS: Record<string, Tool> = { v: 'select', h: 'hand', p: 'pen', e: 'eraser', n: 'sticky', t: 'text', r: 'rect', o: 'ellipse', a: 'arrow' };
 
+// Ctrl/Cmd+A belongs to the board only when the user last clicked or tapped inside it (the chat sits beside it)
+const rootEl = ref<HTMLElement | null>(null);
+let boardFocused = true; // a board that was just opened is where the user is working
+const trackFocus = (e: PointerEvent) => (boardFocused = Boolean(rootEl.value?.contains(e.target as Node)));
+
+/** Selects every object on the board that can be selected (not locked, not being moved by someone else). */
+async function selectAllObjects() {
+  if (!canvas) return;
+  if (isolated.value) exitGroup();
+  if (tool.value !== 'select') {
+    tool.value = 'select';
+    await nextTick();
+  }
+  window.getSelection()?.removeAllRanges();
+  const list = canvas.getObjects().filter(o => isBoardObject(o) && o.selectable !== false && !(o as BoardObject).locked);
+  canvas.discardActiveObject();
+  if (list.length === 1) canvas.setActiveObject(list[0]);
+  else if (list.length > 1) canvas.setActiveObject(new fabric.ActiveSelection(list, { canvas }));
+  canvas.requestRenderAll();
+}
+
 function onKeyDown(e: KeyboardEvent) {
   if (isTyping(e)) return;
   const mod = e.ctrlKey || e.metaKey;
-  if (mod && e.key.toLowerCase() === 'g') {
+  if (mod && e.key.toLowerCase() === 'a') {
+    if (!boardFocused) return;
+    e.preventDefault();
+    selectAllObjects();
+  } else if (mod && e.key.toLowerCase() === 'g') {
     e.preventDefault();
     if (e.shiftKey) ungroupSelection();
     else groupSelection();
@@ -1432,12 +1521,18 @@ onMounted(async () => {
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
   window.addEventListener('paste', onPaste);
+  window.addEventListener('copy', onCopy);
+  window.addEventListener('cut', onCut);
+  document.addEventListener('pointerdown', trackFocus, true);
 });
 
 onBeforeUnmount(async () => {
+  document.removeEventListener('pointerdown', trackFocus, true);
   window.removeEventListener('keydown', onKeyDown);
   window.removeEventListener('keyup', onKeyUp);
   window.removeEventListener('paste', onPaste);
+  window.removeEventListener('copy', onCopy);
+  window.removeEventListener('cut', onCut);
   clearInterval(heartbeat);
   clearTimeout(quickTimer);
   detachPinch?.();
@@ -1472,7 +1567,7 @@ const tools = computed<{ id: Tool; icon: any; label: string; key: string }[]>(()
 </script>
 
 <template>
-  <div class="h-full w-full flex flex-col bg-slate-900 text-slate-100 select-none">
+  <div ref="rootEl" class="h-full w-full flex flex-col bg-slate-900 text-slate-100 select-none">
     <!-- Header -->
     <div class="h-12 shrink-0 flex items-center gap-2 px-3 min-w-0 border-b border-slate-800 bg-slate-950">
       <span class="text-sm font-semibold truncate">{{ t('msg.boardOf', { name: creatorName }) }}</span>
@@ -1516,7 +1611,7 @@ const tools = computed<{ id: Tool; icon: any; label: string; key: string }[]>(()
         <canvas ref="overlayEl" class="absolute inset-0 pointer-events-none"></canvas>
 
         <!-- AI at work: where its result will appear -->
-        <div v-for="p in aiPending" :key="p.id" class="wb-pending absolute pointer-events-none z-10" :style="pendingStyle(p)">
+        <div v-for="p in shownPending" :key="p.key" class="wb-pending absolute pointer-events-none z-10" :style="pendingStyle(p)">
           <div class="wb-pending-dots"><span></span><span></span><span></span></div>
           <p class="wb-pending-text">{{ p.prompt }}</p>
         </div>
@@ -1630,19 +1725,19 @@ const tools = computed<{ id: Tool; icon: any; label: string; key: string }[]>(()
           <button class="wb-tool !w-7 !h-7" :title="t('wb.toFront')" @click="bringToFront"><ArrowUpToLine class="w-3.5 h-3.5" /></button>
           <button class="wb-tool !w-7 !h-7" :title="t('wb.toBack')" @click="sendToBack"><ArrowDownToLine class="w-3.5 h-3.5" /></button>
           <button
-            v-if="showWhiteboardAi && selectionKinds.sketchable"
-            class="wb-chip text-fuchsia-300"
+            v-if="showSketch && selectionKinds.sketchable"
+            class="wb-chip text-sky-300"
             :disabled="ai.busy"
-            :title="t('wb.sketchTitle')"
-            @click="sketchToSvg"
-          ><Wand2 class="w-3.5 h-3.5" /> {{ t('wb.sketchToSvg') }}</button>
+            :title="t('wb.refineTitle')"
+            @click="boardToImages('refine')"
+          ><Wand2 class="w-3.5 h-3.5" /> {{ t('wb.refine') }}</button>
           <button
             v-if="showSketch && selectionKinds.sketchable"
             class="wb-chip text-sky-300"
             :disabled="ai.busy"
-            :title="t('wb.boardSketchTitle')"
-            @click="boardToSketch"
-          ><ImageIcon class="w-3.5 h-3.5" /> {{ t('wb.boardSketch') }}</button>
+            :title="t('wb.renderTitle')"
+            @click="boardToImages('render')"
+          ><ImageIcon class="w-3.5 h-3.5" /> {{ t('wb.render') }}</button>
           <button class="wb-tool !w-7 !h-7 text-rose-400" :title="t('wb.delete')" @click="deleteSelection"><Trash2 class="w-3.5 h-3.5" /></button>
         </template>
       </div>

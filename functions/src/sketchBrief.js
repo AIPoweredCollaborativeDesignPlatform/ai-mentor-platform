@@ -7,7 +7,8 @@ import { logAiCall } from './log.js';
 
 const TASKS = {
   variations: 'Write 3 items: (1) the same idea, more resolved; (2) a bolder variation of its form and proportions; (3) a different mechanism, joint or way of use. All three stay the same kind of product for the same users and needs.',
-  refine: 'Write 2 items describing the same object faithfully: (1) for a clean presentation sketch; (2) for a realistic render (also name plausible materials and finishes).',
+  boardRefine: 'Write 3 items describing the same object faithfully, for professional product design presentation sketches of the rough drawing: keep its form, parts, proportions and viewpoint. (1) a faithful clean-up; (2) the same design with more resolved details and construction; (3) the same design with refined proportions and confident line weights.',
+  boardRender: 'Write 3 items describing the same object faithfully as a real, manufactured product photographed in a studio, keeping its form, parts, proportions and viewpoint. Give each item a different plausible material and colour scheme and name them (e.g. matte plastic, wood, brushed metal, fabric).',
   refineSketch: 'Write 3 items describing the same design faithfully, cleaned up and resolved, each from a different view (three-quarter, front, side). Keep its form, parts and proportions.'
 };
 

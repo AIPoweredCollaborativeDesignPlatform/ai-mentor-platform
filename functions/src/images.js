@@ -47,14 +47,27 @@ const REFINE_STYLES = [
 /** Idea sketches from text prompts (AI asset "sketch"); failed ones keep an empty url. */
 export const generateSketches = (prompts, opts) => generateImages(prompts.map(p => `${p}. ${SKETCH_STYLE}`), opts);
 
-/**
- * A whiteboard drawing -> a clean sketch and a render of the same object (image-to-image). `items` are the
- * on-topic descriptions from sketchBrief; without them a generic prompt is used.
- */
-export async function refineSketch(imageDataUrl, notes, opts, items = null) {
+// Whiteboard drawing -> 3 professional design sketches, or 3 realistic product images (image-to-image).
+// The output keeps the input's aspect ratio (the drawing is rendered at its own proportions), so tall products are not cut.
+const BOARD_STYLES = {
+  refine: {
+    style: 'professional product design presentation sketch of the same object, confident clean black ink line art with light grey marker shading, precise perspective, same form, proportions and viewpoint, plain white background, no text',
+    strengths: [0.65, 0.72, 0.78],
+    fallback: ['a faithful clean-up', 'with more resolved details', 'with refined proportions']
+  },
+  render: {
+    style: 'photorealistic studio product photograph of the same object as a real manufactured product, soft studio lighting, soft shadow, plain light grey seamless background, whole object visible, same form, proportions and viewpoint, no text',
+    strengths: [0.85, 0.85, 0.85],
+    fallback: ['in matte white plastic', 'in natural wood and brushed metal', 'in dark grey fabric and black metal']
+  }
+};
+
+/** mode 'refine' | 'render': three images of the drawing; `items` from sketchBrief keep them on topic. Failed ones are ''. */
+export async function boardImages(imageDataUrl, mode, notes, opts, items = null) {
+  const cfg = BOARD_STYLES[mode];
   const hint = notes ? ` The designers describe it as: ${notes}.` : '';
-  const results = await Promise.allSettled(REFINE_STYLES.map((style, i) =>
-    generateImage(items?.[i] ? `${style}. The object: ${items[i].prompt}` : `${style}.${hint}`, { ...opts, imageUrl: imageDataUrl, strength: i === 0 ? 0.7 : 0.8 })));
+  const results = await Promise.allSettled(cfg.strengths.map((strength, i) =>
+    generateImage(items?.[i] ? `${cfg.style}. The object: ${items[i].prompt}` : `${cfg.style}, ${cfg.fallback[i]}.${hint}`, { ...opts, imageUrl: imageDataUrl, strength })));
   return results.map(r => (r.status === 'fulfilled' ? r.value : ''));
 }
 

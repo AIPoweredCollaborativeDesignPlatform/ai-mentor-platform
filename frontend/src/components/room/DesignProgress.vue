@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onUnmounted, ref, watch } from 'vue';
 import { t, type MessageKey } from '../../i18n';
 import { useRoomStore } from '../../stores/room';
 import { useRoomAi } from '../../composables/useRoomAi';
@@ -50,26 +50,43 @@ const stage = computed(() => STAGES.find(s => s.key === stageKey.value) || null)
 const viewTime = computed(() => (props.viewAt == null ? '' : new Date(props.viewAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })));
 const nextNode = computed(() => NODES.find(n => !n.reached()) || null);
 // Details stay in the tooltip so the diagram itself carries almost no text
-const hint = computed(() => [t('dd.title'), nextNode.value ? t('dd.next') + t(nextNode.value.label) : t('dd.allReached'), t('dd.hint')].join('\n'));
+const hint = computed(() => [t('dd.title') + (stage.value ? `: ${t(stage.value.label)}` : ''), nextNode.value ? t('dd.next') + t(nextNode.value.label) : t('dd.allReached'), t('dd.hint')].join('\n'));
 
 // Width of the margin left of the centred chat column (max-w-5xl = 1024px)
 const root = ref<HTMLElement | null>(null);
 const margin = ref(0);
+const width = ref(0);
 let observer: ResizeObserver | undefined;
-onMounted(() => {
-  const parent = root.value?.parentElement;
+// The root only exists once the room (session, ai) has loaded, which can be after mount (read-only entry
+// from Admin, reloads): measure whenever it appears, not just on mount, or the margin stays 0 and it never shows
+watch(root, el => {
+  observer?.disconnect();
+  observer = undefined;
+  const parent = el?.parentElement;
   if (!parent) return;
-  observer = new ResizeObserver(([e]) => (margin.value = (e.contentRect.width - 1024) / 2));
+  observer = new ResizeObserver(([e]) => {
+    width.value = e.contentRect.width;
+    margin.value = (e.contentRect.width - 1024) / 2;
+  });
   observer.observe(parent);
-});
+}, { flush: 'post' });
 onUnmounted(() => observer?.disconnect());
+// full: diagram with stage names in the free margin. compact: when the margin is too small (browser zoom 125%+,
+// smaller laptops) the diagram alone, and the chat is padded so it gets its own gutter. none: phones, narrow chat
+// beside an open whiteboard: the chat keeps all the space.
 const RAIL_WIDTH = 132;
-const wide = computed(() => margin.value >= RAIL_WIDTH);
+const COMPACT_MIN_WIDTH = 640;
+const COMPACT_GUTTER = 56;
+const mode = computed<'full' | 'compact' | 'none'>(() =>
+  margin.value >= RAIL_WIDTH ? 'full' : width.value >= COMPACT_MIN_WIDTH ? 'compact' : 'none'
+);
+const emit = defineEmits<{ (e: 'gutter', px: number): void }>();
+watch(() => (visible.value && mode.value === 'compact' ? COMPACT_GUTTER : 0), px => emit('gutter', px), { immediate: true });
 </script>
 
 <template>
   <div v-if="visible" ref="root" class="absolute left-3 top-1/2 -translate-y-1/2 z-10 text-slate-400 select-none" :title="hint">
-    <div v-if="wide" class="w-24">
+    <div v-if="mode !== 'none'" :class="mode === 'full' ? 'w-24' : 'w-10'">
       <div class="relative h-[240px]">
         <svg viewBox="0 0 40 240" class="absolute left-0 top-0 w-10 h-[240px]" role="img" :aria-label="t('dd.title')">
           <polygon
@@ -92,7 +109,7 @@ const wide = computed(() => margin.value >= RAIL_WIDTH);
           </circle>
         </svg>
         <span
-          v-for="s in STAGES"
+          v-for="s in (mode === 'full' ? STAGES : [])"
           :key="s.key"
           class="absolute left-12 -translate-y-1/2 text-[11px] whitespace-nowrap"
           :class="stage?.key === s.key ? 'text-sky-300 font-semibold' : ''"

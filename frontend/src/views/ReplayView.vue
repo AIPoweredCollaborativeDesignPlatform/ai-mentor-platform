@@ -105,6 +105,23 @@ const pickBoard = (id: string) => {
   boardId.value = id;
   followBoard.value = false;
 };
+// Many boards: the tab strip scrolls on its own; a vertical wheel scrolls it sideways, and the shown board stays in view
+const boardTabs = ref<HTMLElement | null>(null);
+const scrollTabs = (e: WheelEvent) => {
+  const el = boardTabs.value;
+  if (!el || el.scrollWidth <= el.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+  e.preventDefault();
+  el.scrollLeft += e.deltaY;
+};
+watch(boardId, id => nextTick(() => {
+  const el = boardTabs.value;
+  const tab = id ? el?.querySelector<HTMLElement>(`[data-board="${CSS.escape(id)}"]`) : null;
+  if (!el || !tab) return;
+  // Horizontal only (scrollIntoView would also move the page during playback)
+  const left = tab.getBoundingClientRect().left - el.getBoundingClientRect().left + el.scrollLeft;
+  if (left < el.scrollLeft) el.scrollLeft = left - 8;
+  else if (left + tab.offsetWidth > el.scrollLeft + el.clientWidth) el.scrollLeft = left + tab.offsetWidth - el.clientWidth + 8;
+}));
 
 // ---------- Playback ----------
 const playing = ref(false);
@@ -372,17 +389,21 @@ onMounted(async () => {
 
         <!-- Board at t -->
         <section class="rounded-2xl border border-slate-800 bg-slate-900/70 flex flex-col h-[50dvh] min-h-[280px] lg:h-[440px]">
-          <div class="px-3 py-2 border-b border-slate-800 flex items-center gap-2 overflow-x-auto no-scrollbar">
+          <!-- Title and "follow" stay put; only the board tabs scroll (visible scrollbar, wheel scrolls sideways) -->
+          <div class="px-3 py-2 border-b border-slate-800 flex items-center gap-2 min-w-0">
             <h2 class="text-xs font-semibold text-slate-300 shrink-0">{{ tr('rp.boards') }}</h2>
-            <button
-              v-for="id in boardIds"
-              :key="id"
-              @click="pickBoard(id)"
-              class="px-2 py-0.5 pointer-coarse:py-1.5 rounded-lg text-[10px] font-mono shrink-0 border"
-              :class="id === boardId ? 'border-sky-400 bg-sky-500/15 text-sky-200' : 'border-slate-700 text-slate-400'"
-              :title="id"
-            >{{ boardLabel(id) }}</button>
-            <label class="ml-auto flex items-center gap-1 text-[10px] text-slate-400 shrink-0"><input type="checkbox" v-model="followBoard" />{{ tr('rp.followBoard') }}</label>
+            <div ref="boardTabs" class="flex-1 min-w-0 flex items-center gap-2 overflow-x-auto board-tabs pb-1 -mb-1" @wheel="scrollTabs">
+              <button
+                v-for="id in boardIds"
+                :key="id"
+                :data-board="id"
+                @click="pickBoard(id)"
+                class="px-2 py-0.5 pointer-coarse:py-1.5 rounded-lg text-[10px] font-mono shrink-0 border max-w-[10rem] truncate"
+                :class="id === boardId ? 'border-sky-400 bg-sky-500/15 text-sky-200' : 'border-slate-700 text-slate-400'"
+                :title="`${boardLabel(id)}\n${id}`"
+              >{{ boardLabel(id) }}</button>
+            </div>
+            <label class="flex items-center gap-1 text-[10px] text-slate-400 shrink-0 pl-1"><input type="checkbox" v-model="followBoard" />{{ tr('rp.followBoard') }}</label>
           </div>
           <div ref="boardBox" class="flex-1 min-h-0 min-w-0 flex items-center justify-center overflow-hidden p-2">
             <BoardReplayCanvas v-if="boardId && boardSize.w > 0" :objects="boardObjects" :width="boardSize.w" :height="boardSize.h" />
@@ -472,4 +493,7 @@ onMounted(async () => {
 .replay-md :deep(h1), .replay-md :deep(h2), .replay-md :deep(h3) { font-weight: 600; margin-top: 0.25rem; }
 .replay-md :deep(ul) { list-style: disc; padding-left: 1rem; }
 .replay-md :deep(ol) { list-style: decimal; padding-left: 1rem; }
+/* Board tabs: a thin scrollbar that is always there to drag */
+.board-tabs { scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent; }
+.board-tabs::-webkit-scrollbar { height: 6px; }
 </style>

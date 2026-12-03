@@ -18,7 +18,7 @@ function boundsOf(objects: fabric.FabricObject[]) {
  * Renders `objects` (clones, the live canvas is untouched) into a JPEG/PNG data URL that fits
  * `maxW × maxH`, with `margin` canvas units around the content.
  */
-export async function renderObjects(objects: fabric.FabricObject[], opts: { maxW: number; maxH: number; margin?: number; format?: 'jpeg' | 'png'; background?: string | null; fixedSize?: boolean }) {
+export async function renderObjects(objects: fabric.FabricObject[], opts: { maxW: number; maxH: number; margin?: number; format?: 'jpeg' | 'png'; background?: string | null; fixedSize?: boolean; maxUpscale?: number }) {
   const margin = opts.margin ?? 24;
   // Children of the active multi-selection are stored relative to it; clones get their scene transform back
   const clones = await Promise.all(objects.map(async o => {
@@ -30,7 +30,7 @@ export async function renderObjects(objects: fabric.FabricObject[], opts: { maxW
   const b = clones.length ? boundsOf(clones) : { left: 0, top: 0, width: 400, height: 250 };
   const contentW = b.width + margin * 2;
   const contentH = b.height + margin * 2;
-  const scale = Math.min(opts.maxW / contentW, opts.maxH / contentH, opts.fixedSize ? Infinity : 2);
+  const scale = Math.min(opts.maxW / contentW, opts.maxH / contentH, opts.fixedSize ? Infinity : opts.maxUpscale ?? 2);
   const width = opts.fixedSize ? opts.maxW : Math.max(1, Math.round(contentW * scale));
   const height = opts.fixedSize ? opts.maxH : Math.max(1, Math.round(contentH * scale));
 

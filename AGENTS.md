@@ -27,15 +27,17 @@ cd frontend; npm install; npm run dev     # http://localhost:5173
 cd frontend; npm run build                # vue-tsc + vite build: the only type check
 cd functions; npm install
 node --check functions/index.js           # syntax check for each changed functions file
+node scripts/test-coding-bank.mjs         # run one test; all five are scripts/test-coding-*.mjs (Node 24)
 npm run deploy                            # from the repo root: bumps the patch version, builds, deploys, commits and tags
 npm run deploy -- --functions             # forces a Functions deploy too
 ```
 
-There is no linter and there are no automated tests. To verify a change:
+There is no linter. The only automated tests are the five `scripts/test-coding-*.mjs` files, which cover the human coding tool and question bank. To verify a change:
 1. `npm run build` passes with zero errors.
-2. Every changed Functions file passes `node --check`.
-3. `node --input-type=module -e "await import('./index.js')"` succeeds, run inside `functions/`.
-4. A manual test in 2–3 browsers, one of them incognito.
+2. If you changed the coding tool or `functions/src/coding*.js`, every `scripts/test-coding-*.mjs` passes.
+3. Every changed Functions file passes `node --check`.
+4. `node --input-type=module -e "await import('./index.js')"` succeeds, run inside `functions/`.
+5. A manual test in 2–3 browsers, one of them incognito.
 
 ## Rules you must follow
 
